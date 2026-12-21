@@ -24,6 +24,14 @@
   ],
   "logs": [
     {
+      "time": "2026-12-21T13:36:06.736Z",
+      "msg": "[Idempotent] Date 2026-12-17 already processed; refreshing snapshot only."
+    },
+    {
+      "time": "2026-12-21T13:36:06.272Z",
+      "msg": "[Idempotent] Date 2026-12-17 already processed; refreshing snapshot only."
+    },
+    {
       "time": "2026-12-21T12:51:57.280Z",
       "msg": "[Offline Test] Completed 2026-12-17: 0 sells, 0 buys."
     },
@@ -53,5 +61,6 @@
   "useDdCushion": false,
   "smartRotate": true,
   "rotateMinDays": 20,
-  "rotateMaxGainPct": 5
+  "rotateMaxGainPct": 5,
+  "maxAllowedDD": -0.25
 }

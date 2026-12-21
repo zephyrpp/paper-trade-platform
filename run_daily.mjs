@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkPreCycle, checkBuyOrder, evaluateHealthCheck } from './risk_wall.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -38,6 +39,7 @@ function defaultState(initialCash = 100000) {
     useVolTarget: true,
     useGldParking: true,
     useDdCushion: false,
+    maxAllowedDD: -0.25,
     smartRotate: true,
     rotateMinDays: 20,
     rotateMaxGainPct: 5,
@@ -451,12 +453,16 @@ function executePaperSell(state, ticker, price, reason, date) {
   return true;
 }
 
-function executePaperBuy(state, ticker, price, shares, initialStop, date, note) {
+function executePaperBuy(state, ticker, price, shares, initialStop, date, note, totalEquity, maxSlotPct) {
   if (state.positions.some(p => p.ticker === ticker)) return false;
   if (state.positions.length >= state.maxSlots) return false;
   const execPrice = price * (1 + FEE_RATE);
   const qty = Math.min(Math.floor(shares), Math.floor(state.cash / execPrice));
-  if (qty <= 0) return false;
+  const check = checkBuyOrder({ ticker, price: execPrice, shares: qty, initialStop, totalEquity, maxSlotPct });
+  if (!check.ok) {
+    addLog(state, `[RISK_WALL ORDER BLOCK] ${check.code}: ${check.reason}`);
+    return false;
+  }
   const cost = qty * execPrice;
   state.cash -= cost;
   state.positions.push({
@@ -490,6 +496,7 @@ async function main() {
   if (state.useVolTarget === undefined) state.useVolTarget = true;
   if (state.useGldParking === undefined) state.useGldParking = true;
   if (state.useDdCushion === undefined) state.useDdCushion = false;
+  if (state.maxAllowedDD === undefined) state.maxAllowedDD = -0.25;
   if (state.smartRotate === undefined) state.smartRotate = true;
   if (state.rotateMinDays === undefined) state.rotateMinDays = 20;
   if (state.rotateMaxGainPct === undefined) state.rotateMaxGainPct = 5;
@@ -497,74 +504,108 @@ async function main() {
   const { barMap, ok, fail } = await loadAllBars();
   let snap = computeSnapshot(state, barMap);
   const date = snap.spy.date || new Date().toISOString().slice(0, 10);
+  const alreadyRanToday = state.lastRunDate === date;
+  const loadedCoreCount = TICKERS_49.filter(t => barMap.has(t)).length;
+
+  const riskCheck = checkPreCycle({
+    baseDir: __dirname,
+    spyDate: snap.spy.date,
+    totalCoreCount: TICKERS_49.length,
+    loadedCoreCount,
+    curDD: snap.account.curDD,
+    maxAllowedDD: state.maxAllowedDD,
+    offline: OFFLINE
+  });
+
   let sold = 0, bought = 0;
 
   if (!OFFLINE) {
     addLog(state, `[Cloud ${date}] Synced market data: ${ok} ok, ${fail} failed.`);
   }
 
-  // 1. Auto-sell triggered exits
-  for (const pos of snap.openPositions) {
-    if (pos.action === 'SELL_STOP' || pos.action === 'SELL_MA50') {
-      if (executePaperSell(state, pos.ticker, pos.close, pos.action, date)) sold++;
+  if (alreadyRanToday) {
+    addLog(state, `[Idempotent] Date ${date} already processed; refreshing snapshot only.`);
+  } else if (riskCheck.code === 'DATA_INCOMPLETE' || riskCheck.code === 'STALE_FEED') {
+    addLog(state, `[RISK_WALL BLOCK] ${riskCheck.code}: ${riskCheck.reason}`);
+  } else {
+    const haltNewBuys = riskCheck.code === 'KILL_SWITCH' || riskCheck.code === 'DRIFT_HALT';
+    if (haltNewBuys) {
+      addLog(state, `[RISK_WALL HALT] ${riskCheck.code}: ${riskCheck.reason}`);
     }
-  }
-  snap = computeSnapshot(state, barMap);
 
-  // 2. Smart Rotate
-  const allowBuys = snap.qqq.bull || !state.enforceSpyBull;
-  if (allowBuys && state.smartRotate !== false && snap.buySignals.length > 0) {
-    const emptySlots = state.maxSlots - state.positions.length;
-    const unmetSignals = Math.max(0, snap.buySignals.length - emptySlots);
-    if (unmetSignals > 0) {
-      const zombies = snap.openPositions.filter(p => p.isZombie).sort((a, b) => a.pnlPct - b.pnlPct);
-      for (let k = 0; k < Math.min(unmetSignals, zombies.length); k++) {
-        if (executePaperSell(state, zombies[k].ticker, zombies[k].close, `ROTATE_ZOMBIE (${zombies[k].holdDays}d)`, date)) sold++;
-      }
-      if (zombies.length > 0) snap = computeSnapshot(state, barMap);
-    }
-  }
-
-  // 3. Auto-buy signals
-  if (allowBuys) {
-    for (const sig of snap.buySignals) {
-      if (state.positions.length >= state.maxSlots) break;
-      const note = `Cloud V12 (vol=${snap.qqq.volScale.toFixed(2)}x, dd=${snap.account.ddScale.toFixed(2)}x)`;
-      if (executePaperBuy(state, sig.ticker, sig.close, sig.suggestedShares, sig.initStop, sig.date, note)) bought++;
-    }
-  } else if (snap.buySignals.length > 0 && state.lastRunDate !== date) {
-    addLog(state, `AUTO paused: QQQ < MA200 (${snap.buySignals.length} signal(s) skipped)`);
-  }
-
-  // 4. Accrue idle cash daily yield (GLD if GLD>MA100 & enabled, else BIL)
-  if (state.lastRunDate !== date && state.cash > 0) {
-    const parkTicker = snap.account.activeCashTicker || 'BIL';
-    const parkBars = barMap.get(parkTicker);
-    if (parkBars && parkBars.length >= 2) {
-      const rPark = parkBars[parkBars.length - 1].close / parkBars[parkBars.length - 2].close - 1;
-      if (parkTicker === 'GLD' || rPark > 0) {
-        const interest = state.cash * rPark;
-        state.cash += interest;
-        addLog(state, `${parkTicker} idle cash daily P&L: ${interest >= 0 ? '+' : ''}$${interest.toFixed(2)}`);
+    // 1. Auto-sell triggered exits (always allowed to protect capital)
+    for (const pos of snap.openPositions) {
+      if (pos.action === 'SELL_STOP' || pos.action === 'SELL_MA50') {
+        if (executePaperSell(state, pos.ticker, pos.close, pos.action, date)) sold++;
       }
     }
+    snap = computeSnapshot(state, barMap);
+
+    // 2. Smart Rotate (blocked if KILL_SWITCH or DRIFT_HALT)
+    const allowBuys = !haltNewBuys && (snap.qqq.bull || !state.enforceSpyBull);
+    if (allowBuys && state.smartRotate !== false && snap.buySignals.length > 0) {
+      const emptySlots = state.maxSlots - state.positions.length;
+      const unmetSignals = Math.max(0, snap.buySignals.length - emptySlots);
+      if (unmetSignals > 0) {
+        const zombies = snap.openPositions.filter(p => p.isZombie).sort((a, b) => a.pnlPct - b.pnlPct);
+        for (let k = 0; k < Math.min(unmetSignals, zombies.length); k++) {
+          if (executePaperSell(state, zombies[k].ticker, zombies[k].close, `ROTATE_ZOMBIE (${zombies[k].holdDays}d)`, date)) sold++;
+        }
+        if (zombies.length > 0) snap = computeSnapshot(state, barMap);
+      }
+    }
+
+    // 3. Auto-buy signals (every order checked by Risk Wall)
+    if (allowBuys) {
+      const maxSlotPct = (1 / state.maxSlots) * snap.qqq.volScale;
+      for (const sig of snap.buySignals) {
+        if (state.positions.length >= state.maxSlots) break;
+        const note = `Cloud V12 (vol=${snap.qqq.volScale.toFixed(2)}x, dd=${snap.account.ddScale.toFixed(2)}x)`;
+        if (executePaperBuy(state, sig.ticker, sig.close, sig.suggestedShares, sig.initStop, sig.date, note, snap.account.totalEquity, maxSlotPct)) bought++;
+      }
+    } else if (!haltNewBuys && snap.buySignals.length > 0) {
+      addLog(state, `AUTO paused: QQQ < MA200 (${snap.buySignals.length} signal(s) skipped)`);
+    }
+
+    // 4. Accrue idle cash daily yield (GLD if GLD>MA100 & enabled, else BIL)
+    if (state.cash > 0) {
+      const parkTicker = snap.account.activeCashTicker || 'BIL';
+      const parkBars = barMap.get(parkTicker);
+      if (parkBars && parkBars.length >= 2) {
+        const rPark = parkBars[parkBars.length - 1].close / parkBars[parkBars.length - 2].close - 1;
+        if (parkTicker === 'GLD' || rPark > 0) {
+          const interest = state.cash * rPark;
+          state.cash += interest;
+          addLog(state, `${parkTicker} idle cash daily P&L: ${interest >= 0 ? '+' : ''}$${interest.toFixed(2)}`);
+        }
+      }
+    }
+
+    state.lastRunDate = date;
+    if (sold === 0 && bought === 0) {
+      addLog(state, `[${OFFLINE ? 'Offline Test' : 'Cloud Auto'}] Completed ${date}: 0 sells, 0 buys.`);
+    }
   }
 
-  state.lastRunDate = date;
   const finalSnap = computeSnapshot(state, barMap);
   upsertEquityPoint(state, finalSnap);
-  if (sold === 0 && bought === 0) {
-    addLog(state, `[${OFFLINE ? 'Offline Test' : 'Cloud Auto'}] Completed ${date}: 0 sells, 0 buys.`);
-  }
+  finalSnap.riskWall = riskCheck;
+  finalSnap.health = evaluateHealthCheck({
+    trades: state.trades,
+    curDD: finalSnap.account.curDD,
+    maxDD: finalSnap.account.maxDD,
+    equityHistory: state.equityHistory,
+    backtestMaxDD: -0.233
+  });
 
   fs.mkdirSync(DOCS_DIR, { recursive: true });
   saveState(state);
   fs.writeFileSync(SNAPSHOT_FILE, JSON.stringify(finalSnap, null, 2), 'utf8');
 
   console.log(
-    `OK | mode=${OFFLINE ? 'offline' : 'online'} | date=${date} | bars=${ok}/${ok + fail} | ` +
+    `OK | mode=${OFFLINE ? 'offline' : 'online'} | idemp=${alreadyRanToday} | risk=${riskCheck.code} | date=${date} | bars=${ok}/${ok + fail} | ` +
       `equity=$${finalSnap.account.totalEquity.toFixed(2)} | QQQ=${finalSnap.qqq.close.toFixed(1)}/${finalSnap.qqq.ma200.toFixed(1)} (bull=${finalSnap.qqq.bull}) | ` +
-      `park=${finalSnap.account.activeCashTicker} | sold=${sold} bought=${bought} | signals=${finalSnap.buySignals.length}`
+      `park=${finalSnap.account.activeCashTicker} | sold=${sold} bought=${bought} | signals=${finalSnap.buySignals.length} | health=${finalSnap.health.status}`
   );
 }
 

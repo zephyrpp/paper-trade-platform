@@ -26,7 +26,14 @@
 
 ## 本地调试
 ```powershell
+node test_risk_wall.mjs        # 运行风控墙 9 项单元测试
 node run_daily.mjs --offline   # 使用上级 ../data 缓存离线测试
 node run_daily.mjs             # 在线拉取 Yahoo Finance 行情并更新 docs/snapshot.json
 node server.mjs                # 启动本地交互控制台 (http://127.0.0.1:3456)
 ```
+
+## 风控墙、KILL 熔断与上线阶梯
+- **硬风控墙 (`risk_wall.mjs`)**：每次每日循环和每笔买单前执行纯代码校验：检查 `KILL` 开关、行情完整性（≥85% 核心股票）、行情新鲜度（≤6 天）、回撤熔断（`≤-25%` 停止新开仓）、硬止损合法性及单槽位上限。
+- **幂等防重入**：同一交易日（`lastRunDate` 相同）重复触发 GitHub Actions 只刷新快照，不会重复买卖或重复计息。
+- **紧急停机 (`KILL` 文件)**：在 GitHub 仓库根目录新建一个名为 **`KILL`** 的空文件，系统会立即停止一切新开仓和换股（仍保留 `2×ATR` 与 `MA50` 防守卖出）。
+- **5 级上线阶梯**：回测通过 → 云端模拟盘 30 天 / 20 笔 → 策略体检达标（胜率 / 盈亏比 / 回撤倍数）→ 真钱 10% 试水 → 满仓运行。

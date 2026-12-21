@@ -89,6 +89,16 @@
     .log-item { padding: 5px 8px; background: var(--bg); border-radius: 6px; border: 1px solid rgba(36,48,71,0.5); word-break: break-word; }
     .log-time { color: var(--muted); margin-right: 6px; }
     svg.chart { width: 100%; height: 200px; display: block; }
+    .ladder { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .rung {
+      padding: 4px 10px; border-radius: 8px; font-size: 11px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--bg); color: var(--muted);
+    }
+    .rung.done { background: var(--green-bg); color: var(--green); border-color: rgba(16,185,129,0.35); }
+    .rung.in_progress { background: var(--blue-bg); color: var(--blue); border-color: rgba(59,130,246,0.35); }
+    .rung.halt { background: var(--red-bg); color: var(--red); border-color: rgba(239,68,68,0.4); }
+    .health-row { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .health-row strong { color: var(--text); }
     footer { text-align: center; color: var(--muted); font-size: 11px; margin-top: 8px; padding-bottom: 12px; }
     .err-box {
       background: var(--red-bg); color: var(--red); border: 1px solid rgba(239,68,68,0.4);
@@ -105,6 +115,7 @@
     </div>
     <div class="pills">
       <span id="cloudPill" class="pill bull">云端自动托管 · 加载中...</span>
+      <span id="riskPill" class="pill info">风控墙 --</span>
       <span id="qqqPill" class="pill info">QQQ --</span>
       <span id="volPill" class="pill info">Vol20 --</span>
       <span id="parkPill" class="pill info">泊车 --</span>
@@ -115,6 +126,12 @@
   <div id="errBox" class="err-box"></div>
 
   <div class="kpi-grid" id="kpis"></div>
+
+  <div class="card">
+    <h2>风控墙 · 策略体检 · 5 级上线阶梯 <span class="hint">仓库根目录新建 KILL 文件可随时紧急停机</span></h2>
+    <div id="healthInfo" class="health-row"></div>
+    <div id="ladderWrap" class="ladder"></div>
+  </div>
 
   <div class="grid-2">
     <div class="card">
@@ -199,6 +216,11 @@ function render(s) {
   const gld = s.gld || { close: 0, ma100: 0, bull: false };
 
   $('cloudPill').textContent = `云端自动托管 · 更新于 ${fmtTimeCST(s.generatedAt)}`;
+  const rw = s.riskWall || { ok: true, code: 'PASS', reason: '' };
+  const riskPill = $('riskPill');
+  riskPill.className = 'pill ' + (rw.ok ? 'bull' : 'bear');
+  riskPill.textContent = rw.ok ? '风控墙 PASS' : `风控墙 BLOCKED: ${rw.code}`;
+
   const qqqPill = $('qqqPill');
   qqqPill.className = 'pill ' + (qqq.bull ? 'bull' : 'bear');
   qqqPill.textContent = `QQQ ${qqq.close.toFixed(1)}/${qqq.ma200.toFixed(1)} (${qqq.bull ? 'BULL' : 'BEAR'})`;
@@ -226,6 +248,24 @@ function render(s) {
   `;
 
   renderChart(s.equityHistory, a.initialCash);
+
+  const h = s.health;
+  if (h) {
+    const wrStr = h.winRate === null ? '--' : fmtPct(h.winRate);
+    const poStr = h.payoffRatio === null ? '--' : h.payoffRatio.toFixed(2);
+    const ddStr = h.ddMultiple.toFixed(2) + '×';
+    $('healthInfo').innerHTML = `
+      <span>状态: <strong>${h.statusText}</strong></span>
+      <span>样本进度: <strong>${h.paperDays} 天 / ${h.closedTrades} 笔</strong></span>
+      <span>实盘胜率: <strong>${wrStr}</strong> (基准 ~46%)</span>
+      <span>实盘盈亏比: <strong>${poStr}</strong> (基准 &gt;3.5)</span>
+      <span>回撤倍数: <strong>${ddStr}</strong> (熔断线 1.50× / -25%)</span>
+    `;
+    const icon = st => st === 'done' ? '✅' : st === 'in_progress' ? '🔄' : st === 'halt' ? '🛑' : '⏳';
+    $('ladderWrap').innerHTML = (h.ladder || []).map(item =>
+      `<span class="rung ${item.status}">${icon(item.status)} ${item.step}. ${item.label}</span>`
+    ).join('');
+  }
 
   $('logs').innerHTML = (s.logs || []).map(l =>
     `<div class="log-item"><span class="log-time">${(l.time || '').slice(5, 16).replace('T', ' ')}</span>${l.msg}</div>`

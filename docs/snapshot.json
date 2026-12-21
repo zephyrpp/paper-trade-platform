@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-12-21T12:51:57.240Z",
+  "generatedAt": "2026-12-21T13:36:06.756Z",
   "account": {
     "initialCash": 100000,
     "cash": 100032.77255844438,
     "invested": 0,
     "totalEquity": 100032.77255844438,
     "totalReturnPct": 0.0003277255844438276,
-    "maxDD": 0,
+    "maxDD": -0.00032759264788928544,
     "curDD": 2.557606260111811e-8,
     "maxSlots": 6,
     "usedSlots": 0,
@@ -454,6 +454,18 @@
   ],
   "logs": [
     {
+      "time": "2026-12-21T13:36:06.736Z",
+      "msg": "[Idempotent] Date 2026-12-17 already processed; refreshing snapshot only."
+    },
+    {
+      "time": "2026-12-21T13:36:06.272Z",
+      "msg": "[Idempotent] Date 2026-12-17 already processed; refreshing snapshot only."
+    },
+    {
+      "time": "2026-12-21T12:51:57.280Z",
+      "msg": "[Offline Test] Completed 2026-12-17: 0 sells, 0 buys."
+    },
+    {
       "time": "2026-12-18T22:53:15.822Z",
       "msg": "Auto-step completed for 2026-12-17: 0 sells, 0 buys."
     },
@@ -473,5 +485,49 @@
       "time": "2026-12-18T22:38:03.906Z",
       "msg": "Paper account initialized with $100,000"
     }
-  ]
+  ],
+  "riskWall": {
+    "ok": true,
+    "code": "PASS",
+    "reason": "All Risk Wall checks passed"
+  },
+  "health": {
+    "status": "COLLECTING",
+    "statusText": "样本积累中 (0/20 笔)",
+    "closedTrades": 0,
+    "paperDays": 2,
+    "winRate": null,
+    "payoffRatio": null,
+    "ddMultiple": 0.0014059770295677485,
+    "backtestWinRate": 0.462,
+    "backtestPayoff": 3.5,
+    "backtestMaxDD": -0.233,
+    "ladder": [
+      {
+        "step": 1,
+        "label": "9年回测通过 (t-stat≈4.74)",
+        "status": "done"
+      },
+      {
+        "step": 2,
+        "label": "云端模拟盘 (2/30天 · 0/20笔)",
+        "status": "in_progress"
+      },
+      {
+        "step": 3,
+        "label": "策略体检达标",
+        "status": "pending"
+      },
+      {
+        "step": 4,
+        "label": "真钱 10% 小仓位试水",
+        "status": "pending"
+      },
+      {
+        "step": 5,
+        "label": "满仓运行",
+        "status": "pending"
+      }
+    ]
+  }
 }
