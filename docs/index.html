@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Core-49 云端模拟交易看板</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #121826;
+      --card-2: #182032;
+      --border: #243047;
+      --text: #e5e9f0;
+      --muted: #8b9bb4;
+      --green: #10b981;
+      --green-bg: rgba(16, 185, 129, 0.14);
+      --red: #ef4444;
+      --red-bg: rgba(239, 68, 68, 0.14);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --blue: #3b82f6;
+      --blue-bg: rgba(59, 130, 246, 0.14);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 14px;
+    }
+    .container { max-width: 1280px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+      gap: 10px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
+    }
+    .title h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
+    .title p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
+      border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap;
+    }
+    .pill.bull { background: var(--green-bg); color: var(--green); border: 1px solid rgba(16,185,129,0.3); }
+    .pill.bear { background: var(--red-bg); color: var(--red); border: 1px solid rgba(239,68,68,0.3); }
+    .pill.info { background: var(--blue-bg); color: var(--blue); border: 1px solid rgba(59,130,246,0.3); }
+    .pill.amber { background: var(--amber-bg); color: var(--amber); border: 1px solid rgba(245,158,11,0.3); }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px; margin-bottom: 14px;
+    }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+    }
+    .kpi .label { font-size: 11px; color: var(--muted); }
+    .kpi .val { font-size: 20px; font-weight: 700; margin-top: 3px; }
+    .kpi .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .grid-2 { display: grid; grid-template-columns: 1.6fr 1fr; gap: 12px; margin-bottom: 12px; }
+    @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px; margin-bottom: 12px;
+    }
+    .card h2 {
+      font-size: 14px; font-weight: 700; margin-bottom: 10px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px;
+    }
+    .card h2 span.hint { font-size: 11px; color: var(--muted); font-weight: 400; }
+
+    .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: right; padding: 8px 6px; border-bottom: 1px solid rgba(36,48,71,0.6); white-space: nowrap; }
+    th:first-child, td:first-child, th.left, td.left { text-align: left; }
+    th { font-size: 11px; color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+    .amber { color: var(--amber); }
+    .muted { color: var(--muted); }
+    .empty { text-align: center; padding: 16px; color: var(--muted); font-size: 13px; }
+
+    .logs {
+      max-height: 220px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; display: flex; flex-direction: column; gap: 5px;
+    }
+    .log-item { padding: 5px 8px; background: var(--bg); border-radius: 6px; border: 1px solid rgba(36,48,71,0.5); word-break: break-word; }
+    .log-time { color: var(--muted); margin-right: 6px; }
+    svg.chart { width: 100%; height: 200px; display: block; }
+    footer { text-align: center; color: var(--muted); font-size: 11px; margin-top: 8px; padding-bottom: 12px; }
+    .err-box {
+      background: var(--red-bg); color: var(--red); border: 1px solid rgba(239,68,68,0.4);
+      padding: 12px; border-radius: 10px; font-size: 13px; margin-bottom: 12px; display: none;
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="title">
+      <h1>Core-49 云端模拟交易看板 (V12)</h1>
+      <p>GitHub Actions 每日美股收盘后 (05:30 CST) 全自动更新 · 零人工干预 · 手机随时查看</p>
+    </div>
+    <div class="pills">
+      <span id="cloudPill" class="pill bull">云端自动托管 · 加载中...</span>
+      <span id="qqqPill" class="pill info">QQQ --</span>
+      <span id="volPill" class="pill info">Vol20 --</span>
+      <span id="parkPill" class="pill info">泊车 --</span>
+      <span id="breadthPill" class="pill info">宽度 --</span>
+    </div>
+  </header>
+
+  <div id="errBox" class="err-box"></div>
+
+  <div class="kpi-grid" id="kpis"></div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>模拟账户净值曲线 <span class="hint" id="chartHint">--</span></h2>
+      <svg id="equityChart" class="chart" viewBox="0 0 640 200"></svg>
+    </div>
+    <div class="card">
+      <h2>最新运行日志 <span class="hint" id="cfgHint">--</span></h2>
+      <div id="logs" class="logs"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>当前持仓 &amp; 风控监控 <span class="hint" id="posHint">--</span></h2>
+    <div id="positionsTable" class="table-wrap"></div>
+  </div>
+
+  <div class="card">
+    <h2>最新 V5_C1 买入信号 <span class="hint" id="sigHint">--</span></h2>
+    <div id="signalsTable" class="table-wrap"></div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>准突破观察池 (Watchlist) <span class="hint">趋势多头 + RPS≥70 + Squeeze</span></h2>
+      <div id="watchTable" class="table-wrap"></div>
+    </div>
+    <div class="card">
+      <h2>已平仓成交记录 <span class="hint" id="tradeHint">--</span></h2>
+      <div id="tradesTable" class="table-wrap"></div>
+    </div>
+  </div>
+
+  <footer>Core-49 V12 只读云端看板 · 数据源: snapshot.json (由 GitHub Actions 自动提交)</footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt$ = v => '$' + Math.round(v).toLocaleString();
+const fmtPx = v => '$' + Number(v).toFixed(2);
+const fmtPct = v => (v * 100).toFixed(1) + '%';
+
+function fmtTimeCST(iso) {
+  if (!iso) return '--';
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  const cst = new Date(d.getTime() + 8 * 3600 * 1000);
+  return cst.toISOString().slice(0, 16).replace('T', ' ') + ' CST';
+}
+
+function renderChart(history, initialCash) {
+  const svg = $('equityChart');
+  if (!history || history.length === 0) return;
+  const pts = history.length === 1 ? [history[0], history[0]] : history;
+  const vals = pts.map(p => p.equity);
+  const minV = Math.min(initialCash * 0.98, ...vals) * 0.995;
+  const maxV = Math.max(initialCash * 1.02, ...vals) * 1.005;
+  const w = 640, h = 200, padL = 56, padR = 16, padT = 14, padB = 26;
+  const x = i => padL + (i / Math.max(1, pts.length - 1)) * (w - padL - padR);
+  const y = v => padT + (1 - (v - minV) / Math.max(1, maxV - minV)) * (h - padT - padB);
+  const lineD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.equity).toFixed(1)}`).join(' ');
+  const baseY = y(initialCash).toFixed(1);
+  const last = pts[pts.length - 1];
+  const color = last.equity >= initialCash ? '#10b981' : '#ef4444';
+
+  svg.innerHTML = `
+    <line x1="${padL}" y1="${baseY}" x2="${w - padR}" y2="${baseY}" stroke="#475569" stroke-dasharray="4,4" stroke-width="1"/>
+    <text x="6" y="${Number(baseY) + 4}" fill="#8b9bb4" font-size="11">${fmt$(initialCash)}</text>
+    <text x="6" y="${padT + 10}" fill="#8b9bb4" font-size="11">${fmt$(maxV)}</text>
+    <text x="6" y="${h - padB}" fill="#8b9bb4" font-size="11">${fmt$(minV)}</text>
+    <path d="${lineD}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="${x(pts.length - 1).toFixed(1)}" cy="${y(last.equity).toFixed(1)}" r="4" fill="${color}"/>
+    <text x="${padL}" y="${h - 6}" fill="#8b9bb4" font-size="11">${pts[0].date}</text>
+    <text x="${w - padR - 72}" y="${h - 6}" fill="#8b9bb4" font-size="11">${last.date}</text>
+  `;
+  $('chartHint').textContent = `记录点数: ${history.length}`;
+}
+
+function render(s) {
+  const a = s.account;
+  const qqq = s.qqq || s.spy;
+  const gld = s.gld || { close: 0, ma100: 0, bull: false };
+
+  $('cloudPill').textContent = `云端自动托管 · 更新于 ${fmtTimeCST(s.generatedAt)}`;
+  const qqqPill = $('qqqPill');
+  qqqPill.className = 'pill ' + (qqq.bull ? 'bull' : 'bear');
+  qqqPill.textContent = `QQQ ${qqq.close.toFixed(1)}/${qqq.ma200.toFixed(1)} (${qqq.bull ? 'BULL' : 'BEAR'})`;
+
+  const volPill = $('volPill');
+  volPill.className = 'pill ' + (qqq.vol20 > 0.20 ? 'bear' : 'bull');
+  volPill.textContent = `Vol20 ${(qqq.vol20 * 100).toFixed(1)}% (${(qqq.volScale || 1).toFixed(2)}x)`;
+
+  const parkPill = $('parkPill');
+  parkPill.className = 'pill ' + (a.activeCashTicker === 'GLD' ? 'bull' : 'info');
+  parkPill.textContent = `泊车: ${a.activeCashTicker} (GLD ${gld.close.toFixed(0)}/${gld.ma100.toFixed(0)})`;
+
+  $('breadthPill').textContent = `宽度 ${s.breadth.aboveMa50}/${s.breadth.total} (${Math.round(s.breadth.ratio * 100)}%)`;
+  $('cfgHint').textContent = `${a.maxSlots}槽 · 风险${a.riskPerTradePct}% · 水下控险${a.useDdCushion ? '开' : '关'}`;
+
+  const retCls = a.totalReturnPct >= 0 ? 'pos' : 'neg';
+  const cashPct = a.totalEquity > 0 ? a.cash / a.totalEquity : 1;
+  $('kpis').innerHTML = `
+    <div class="kpi"><div class="label">总资产</div><div class="val">${fmt$(a.totalEquity)}</div><div class="sub">本金 ${fmt$(a.initialCash)}</div></div>
+    <div class="kpi"><div class="label">累计收益</div><div class="val ${retCls}">${a.totalReturnPct >= 0 ? '+' : ''}${fmtPct(a.totalReturnPct)}</div><div class="sub">盈亏 ${fmt$(a.totalEquity - a.initialCash)}</div></div>
+    <div class="kpi"><div class="label">闲置现金 (${a.activeCashTicker})</div><div class="val">${fmt$(a.cash)}</div><div class="sub">占比 ${fmtPct(cashPct)}</div></div>
+    <div class="kpi"><div class="label">已用槽位</div><div class="val">${a.usedSlots} / ${a.maxSlots}</div><div class="sub">持仓 ${fmt$(a.invested)}</div></div>
+    <div class="kpi"><div class="label">胜率</div><div class="val">${a.winRate === null ? '--' : fmtPct(a.winRate)}</div><div class="sub">平仓 ${a.tradeCount} 笔</div></div>
+    <div class="kpi"><div class="label">最大回撤</div><div class="val neg">${fmtPct(a.maxDD)}</div><div class="sub">日期 ${a.lastRunDate || '--'}</div></div>
+  `;
+
+  renderChart(s.equityHistory, a.initialCash);
+
+  $('logs').innerHTML = (s.logs || []).map(l =>
+    `<div class="log-item"><span class="log-time">${(l.time || '').slice(5, 16).replace('T', ' ')}</span>${l.msg}</div>`
+  ).join('');
+
+  $('posHint').textContent = `股票市值 ${fmt$(a.invested)}`;
+  if (!s.openPositions || s.openPositions.length === 0) {
+    $('positionsTable').innerHTML = `<div class="empty">当前空仓，全部资金 ${fmt$(a.cash)} 停泊在 ${a.activeCashTicker}</div>`;
+  } else {
+    $('positionsTable').innerHTML = `<table>
+      <thead><tr><th>代码</th><th>股数</th><th>天数</th><th>买入</th><th>现价</th><th>浮盈%</th><th>止损</th><th>MA50</th><th>状态</th></tr></thead>
+      <tbody>${s.openPositions.map(p => {
+        const cls = p.pnlPct >= 0 ? 'pos' : 'neg';
+        let st = '<span class="pos">HOLD</span>';
+        if (p.action === 'SELL_STOP' || p.action === 'SELL_MA50') st = `<span class="neg">${p.action}</span>`;
+        else if (p.action === 'ZOMBIE_WATCH') st = '<span class="amber">可换股</span>';
+        return `<tr>
+          <td class="left"><strong>${p.ticker}</strong></td><td>${p.shares}</td><td>${p.holdDays}d</td>
+          <td>${fmtPx(p.entryPrice)}</td><td>${fmtPx(p.close)}</td>
+          <td class="${cls}">${p.pnlPct >= 0 ? '+' : ''}${fmtPct(p.pnlPct)}</td>
+          <td>${fmtPx(p.initialStop)}</td><td>${fmtPx(p.ma50)}</td><td>${st}</td>
+        </tr>`;
+      }).join('')}</tbody></table>`;
+  }
+
+  const allowed = qqq.bull || !a.enforceSpyBull;
+  $('sigHint').textContent = allowed
+    ? `允许开仓 · 实际风险 ${(a.riskPerTradePct * (qqq.volScale || 1) * (a.ddScale || 1)).toFixed(2)}%`
+    : `QQQ < MA200 暂停开仓 · 停泊 ${a.activeCashTicker}`;
+  if (!s.buySignals || s.buySignals.length === 0) {
+    $('signalsTable').innerHTML = `<div class="empty">今日无 V5_C1 买入信号</div>`;
+  } else {
+    $('signalsTable').innerHTML = `<table>
+      <thead><tr><th>代码</th><th class="left">行业</th><th>收盘</th><th>RPS60</th><th>ATR%</th><th>权重</th><th>股数</th><th>硬止损</th><th>状态</th></tr></thead>
+      <tbody>${s.buySignals.map(r => `<tr>
+        <td class="left"><strong>${r.ticker}</strong></td><td class="left muted">${r.sector}</td>
+        <td>${fmtPx(r.close)}</td><td>${Math.round(r.rps60)}</td><td>${fmtPct(r.atrPct)}</td>
+        <td>${fmtPct(r.weight)}</td><td>${r.suggestedShares}</td><td>${fmtPx(r.initStop)}</td>
+        <td>${allowed ? '<span class="pos">已触发</span>' : '<span class="amber">BEAR暂停</span>'}</td>
+      </tr>`).join('')}</tbody></table>`;
+  }
+
+  if (!s.watchlist || s.watchlist.length === 0) {
+    $('watchTable').innerHTML = `<div class="empty">暂无准突破观察股</div>`;
+  } else {
+    $('watchTable').innerHTML = `<table>
+      <thead><tr><th>代码</th><th>收盘</th><th>RPS60</th><th>20日高</th><th>距高点</th><th>OBV新高</th></tr></thead>
+      <tbody>${s.watchlist.slice(0, 8).map(r => `<tr>
+        <td class="left"><strong>${r.ticker}</strong></td><td>${fmtPx(r.close)}</td><td>${Math.round(r.rps60)}</td>
+        <td>${fmtPx(r.max20)}</td><td>${fmtPct(r.distToHigh)}</td>
+        <td class="${r.obvBreak ? 'pos' : 'muted'}">${r.obvBreak ? 'YES' : 'no'}</td>
+      </tr>`).join('')}</tbody></table>`;
+  }
+
+  $('tradeHint').textContent = `共 ${a.tradeCount} 笔`;
+  if (!s.trades || s.trades.length === 0) {
+    $('tradesTable').innerHTML = `<div class="empty">暂无已平仓记录</div>`;
+  } else {
+    $('tradesTable').innerHTML = `<table>
+      <thead><tr><th>代码</th><th>平仓日</th><th>买入</th><th>卖出</th><th>收益%</th><th>原因</th></tr></thead>
+      <tbody>${s.trades.slice(0, 12).map(t => `<tr>
+        <td class="left"><strong>${t.ticker}</strong></td><td class="muted">${t.exitDate}</td>
+        <td>${fmtPx(t.entryPrice)}</td><td>${fmtPx(t.exitPrice)}</td>
+        <td class="${t.pnlPct >= 0 ? 'pos' : 'neg'}">${t.pnlPct >= 0 ? '+' : ''}${fmtPct(t.pnlPct)}</td>
+        <td class="muted">${t.reason}</td>
+      </tr>`).join('')}</tbody></table>`;
+  }
+}
+
+fetch('./snapshot.json?t=' + Date.now())
+  .then(r => { if (!r.ok) throw new Error('无法读取 snapshot.json (' + r.status + ')'); return r.json(); })
+  .then(render)
+  .catch(e => {
+    const box = $('errBox');
+    box.style.display = 'block';
+    box.textContent = '加载失败：' + e.message;
+    $('cloudPill').textContent = '加载失败';
+    $('cloudPill').className = 'pill bear';
+  });
+</script>
+</body>
+</html>

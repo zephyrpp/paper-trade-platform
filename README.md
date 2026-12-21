@@ -1,0 +1,32 @@
+# Core-49 云端全自动模拟交易平台 (V12)
+
+基于 **GitHub Actions + GitHub Pages** 免费托管的美股大波段模拟交易系统，电脑关机也能每天美股收盘后自动跑完交易并更新网页，手机随时打开查看。
+
+## 策略摘要 (V12)
+- **股票池**：`Core-49`（49 只美股科技 / 半导体 / 软件龙头）
+- **大盘与波动率**：`QQQ > MA200` 允许开新仓；`QQQ` 20 日年化波动率 `> 20%` 时按 `20% / Vol20` 自动缩仓
+- **入场 (`V5_C1`)**：`Close > MA20 > MA50` + 跑赢 `SPY` + `RPS60 ≥ 70` + `ATR% ≥ 1.8%` + 近 15 日 `BBW` 收缩 + 收盘价与 `OBV` 同创 20 日新高
+- **仓位与泊车**：6 槽位、`ATR Risk 1.5%` 动态定仓；闲置资金按 `GLD > MA100 ? GLD : BIL` 自动计息
+- **离场与换股**：`2×ATR` 硬止损 / 严格收盘破 `MA50` 离场；满仓且有新信号排队时，自动换出持仓 `≥20d` 且浮盈 `<+5%` 的横盘股
+- **定时调度**：每周二至周六北京时间 `05:30`（`21:30 UTC`）自动运行
+
+## 上线步骤（3 分钟完成）
+1. 在 GitHub 新建一个**空仓库**（例如 `core49-paper-trade`，不勾选 README）。
+2. 在本目录绑定并推送代码：
+   ```powershell
+   git remote add origin https://github.com/<你的用户名>/<仓库名>.git
+   git push -u origin main
+   ```
+3. 打开仓库的 **Settings → Pages**：
+   - Source 选择 **Deploy from a branch**
+   - Branch 选择 **`main`**，目录选择 **`/docs`**，点 **Save**。
+4. 等待 1 分钟即可在手机浏览器打开：
+   `https://<你的用户名>.github.io/<仓库名>/`
+5. 如需立即测试一次云端更新，进入 **Actions → Daily Core-49 Paper Trade → Run workflow**。
+
+## 本地调试
+```powershell
+node run_daily.mjs --offline   # 使用上级 ../data 缓存离线测试
+node run_daily.mjs             # 在线拉取 Yahoo Finance 行情并更新 docs/snapshot.json
+node server.mjs                # 启动本地交互控制台 (http://127.0.0.1:3456)
+```

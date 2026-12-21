@@ -1,0 +1,57 @@
+{
+  "initialCash": 100000,
+  "cash": 100032.77255844438,
+  "maxSlots": 6,
+  "riskPerTradePct": 1.5,
+  "idleCashTicker": "BIL",
+  "enforceSpyBull": true,
+  "lastRunDate": "2026-12-17",
+  "positions": [],
+  "trades": [],
+  "equityHistory": [
+    {
+      "date": "2026-12-17",
+      "equity": 100032.77,
+      "cash": 100032.77,
+      "invested": 0
+    },
+    {
+      "date": "2026-12-18",
+      "equity": 100000,
+      "cash": 100000,
+      "invested": 0
+    }
+  ],
+  "logs": [
+    {
+      "time": "2026-12-21T12:51:57.280Z",
+      "msg": "[Offline Test] Completed 2026-12-17: 0 sells, 0 buys."
+    },
+    {
+      "time": "2026-12-18T22:53:15.822Z",
+      "msg": "Auto-step completed for 2026-12-17: 0 sells, 0 buys."
+    },
+    {
+      "time": "2026-12-18T22:53:15.595Z",
+      "msg": "BIL daily cash yield: +$32.77"
+    },
+    {
+      "time": "2026-12-18T22:53:15.591Z",
+      "msg": "AUTO paused: SPY < MA200 (2 signal(s) skipped)"
+    },
+    {
+      "time": "2026-12-18T22:53:15.155Z",
+      "msg": "[Startup] Processing latest cached market date 2026-12-17 automatically."
+    },
+    {
+      "time": "2026-12-18T22:38:03.906Z",
+      "msg": "Paper account initialized with $100,000"
+    }
+  ],
+  "useVolTarget": true,
+  "useGldParking": true,
+  "useDdCushion": false,
+  "smartRotate": true,
+  "rotateMinDays": 20,
+  "rotateMaxGainPct": 5
+}
