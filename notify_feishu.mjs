@@ -7,6 +7,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SNAPSHOT_FILE = path.join(__dirname, 'docs', 'snapshot.json');
 const DASHBOARD_URL = 'https://zephyrpp.github.io/paper-trade-platform/';
 const DRY_RUN = process.argv.includes('--dry-run');
+const modeArg = process.argv.find(a => a.startsWith('--mode='));
+const MODE = modeArg ? modeArg.split('=')[1].trim().toLowerCase() : 'morning';
 
 function fmt$(v) {
   return '$' + Math.round(Number(v) || 0).toLocaleString('en-US');
@@ -19,7 +21,101 @@ function fmtSignedPct(v, d = 1) {
   return `${n >= 0 ? '+' : ''}${(n * 100).toFixed(d)}%`;
 }
 
-function buildFeishuPayload(s, secret) {
+function signPayload(payload, secret) {
+  if (secret) {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const stringToSign = `${timestamp}\n${secret}`;
+    const sign = crypto.createHmac('sha256', stringToSign).update('').digest('base64');
+    payload.timestamp = timestamp;
+    payload.sign = sign;
+  }
+  return payload;
+}
+
+function buildTradePayload(s, secret) {
+  const a = s.account;
+  const rw = s.riskWall || { ok: true, code: 'PASS', reason: '' };
+  const lct = s.lastCycleTrades || { date: a.lastRunDate || s.spy?.date || '', buys: [], sells: [] };
+  const date = lct.date || a.lastRunDate || s.spy?.date || new Date().toISOString().slice(0, 10);
+  const buys = Array.isArray(lct.buys) ? lct.buys : [];
+  const sells = Array.isArray(lct.sells) ? lct.sells : [];
+
+  const headerColor = !rw.ok ? 'red' : 'blue';
+  const title = !rw.ok
+    ? `Core-49 风控墙告警 · ${date}`
+    : `Core-49 交易成交通知 · ${date}`;
+
+  const elements = [];
+
+  if (!rw.ok) {
+    elements.push({
+      tag: 'div',
+      text: {
+        tag: 'lark_md',
+        content: `**风控墙触发阻断**\n• 状态：**${rw.code}**\n• 原因：${rw.reason || '未提供原因'}`
+      }
+    });
+  }
+
+  if (buys.length > 0) {
+    const buyLines = buys
+      .map(b => `• **BUY ${b.ticker}** ${b.shares}股 @ **$${Number(b.price).toFixed(2)}** ｜ 止损 $${Number(b.initialStop).toFixed(2)}`)
+      .join('\n');
+    elements.push({
+      tag: 'div',
+      text: { tag: 'lark_md', content: `**买入成交（${buys.length}）**\n${buyLines}` }
+    });
+  }
+
+  if (sells.length > 0) {
+    const sellLines = sells
+      .map(t => `• **SELL ${t.ticker}** ${t.shares}股 @ **$${Number(t.price).toFixed(2)}**（${fmtSignedPct(t.pnlPct, 2)}）｜ ${t.reason}`)
+      .join('\n');
+    elements.push({
+      tag: 'div',
+      text: { tag: 'lark_md', content: `**卖出成交（${sells.length}）**\n${sellLines}` }
+    });
+  }
+
+  if (elements.length > 0) elements.push({ tag: 'hr' });
+
+  elements.push({
+    tag: 'div',
+    text: {
+      tag: 'lark_md',
+      content:
+        `**更新后账户**\n` +
+        `• 总资产：**${fmt$(a.totalEquity)}**（累计 **${fmtSignedPct(a.totalReturnPct, 2)}**）\n` +
+        `• 可用现金：**${fmt$(a.cash)}**（泊车：**${a.activeCashTicker}**）｜ 槽位：**${a.usedSlots}/${a.maxSlots}**`
+    }
+  });
+
+  elements.push({
+    tag: 'action',
+    actions: [
+      {
+        tag: 'button',
+        text: { tag: 'plain_text', content: '打开云端可视化看板' },
+        type: 'primary',
+        url: DASHBOARD_URL
+      }
+    ]
+  });
+
+  return signPayload({
+    msg_type: 'interactive',
+    card: {
+      config: { wide_screen_mode: true },
+      header: {
+        template: headerColor,
+        title: { tag: 'plain_text', content: title }
+      },
+      elements
+    }
+  }, secret);
+}
+
+function buildMorningPayload(s, secret) {
   const a = s.account;
   const qqq = s.qqq || s.spy;
   const gld = s.gld || { close: 0, ma100: 0, bull: false };
@@ -56,13 +152,13 @@ function buildFeishuPayload(s, secret) {
   const sigNote = (s.buySignals || []).length > 0 && !allowed ? '\n*（当前 QQQ < MA200，已按纪律暂停开仓）*' : '';
   const sigMd = `**今日 V5_C1 信号**\n${sigLines}${sigNote}`;
 
-  const payload = {
+  return signPayload({
     msg_type: 'interactive',
     card: {
       config: { wide_screen_mode: true },
       header: {
         template: headerColor,
-        title: { tag: 'plain_text', content: `Core-49 模拟盘日报 · ${date}` }
+        title: { tag: 'plain_text', content: `Core-49 模拟盘早报 (08:00) · ${date}` }
       },
       elements: [
         { tag: 'div', text: { tag: 'lark_md', content: accountMd } },
@@ -85,28 +181,35 @@ function buildFeishuPayload(s, secret) {
         }
       ]
     }
-  };
-
-  if (secret) {
-    const timestamp = String(Math.floor(Date.now() / 1000));
-    const stringToSign = `${timestamp}\n${secret}`;
-    const sign = crypto.createHmac('sha256', stringToSign).update('').digest('base64');
-    payload.timestamp = timestamp;
-    payload.sign = sign;
-  }
-
-  return payload;
+  }, secret);
 }
 
 async function main() {
   if (!fs.existsSync(SNAPSHOT_FILE)) {
     throw new Error(`Snapshot file not found: ${SNAPSHOT_FILE}`);
   }
+  if (MODE !== 'trade' && MODE !== 'morning') {
+    throw new Error(`Invalid --mode=${MODE}. Expected "trade" or "morning".`);
+  }
+
   const snapshot = JSON.parse(fs.readFileSync(SNAPSHOT_FILE, 'utf8'));
   const webhookUrl = (process.env.FEISHU_WEBHOOK_URL || '').trim();
   const secret = (process.env.FEISHU_WEBHOOK_SECRET || '').trim();
 
-  const payload = buildFeishuPayload(snapshot, secret);
+  if (MODE === 'trade') {
+    const lct = snapshot.lastCycleTrades || { buys: [], sells: [] };
+    const buys = Array.isArray(lct.buys) ? lct.buys : [];
+    const sells = Array.isArray(lct.sells) ? lct.sells : [];
+    const rwOk = snapshot.riskWall?.ok !== false;
+    if (buys.length === 0 && sells.length === 0 && rwOk) {
+      console.log('No buy/sell events in latest cycle; skipping trade alert.');
+      return;
+    }
+  }
+
+  const payload = MODE === 'trade'
+    ? buildTradePayload(snapshot, secret)
+    : buildMorningPayload(snapshot, secret);
 
   if (DRY_RUN) {
     console.log(JSON.stringify(payload, null, 2));
@@ -133,7 +236,7 @@ async function main() {
   if (code !== undefined && code !== 0) {
     throw new Error(`Feishu webhook error (code=${code}): ${text}`);
   }
-  console.log('Feishu daily brief sent successfully.');
+  console.log(`Feishu ${MODE} notification sent successfully.`);
 }
 
 main().catch(err => {

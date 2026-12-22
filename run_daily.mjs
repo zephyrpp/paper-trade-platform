@@ -518,6 +518,8 @@ async function main() {
   });
 
   let sold = 0, bought = 0;
+  const cycleBuys = [];
+  const cycleSells = [];
 
   if (!OFFLINE) {
     addLog(state, `[Cloud ${date}] Synced market data: ${ok} ok, ${fail} failed.`);
@@ -536,7 +538,19 @@ async function main() {
     // 1. Auto-sell triggered exits (always allowed to protect capital)
     for (const pos of snap.openPositions) {
       if (pos.action === 'SELL_STOP' || pos.action === 'SELL_MA50') {
-        if (executePaperSell(state, pos.ticker, pos.close, pos.action, date)) sold++;
+        if (executePaperSell(state, pos.ticker, pos.close, pos.action, date)) {
+          sold++;
+          const t = state.trades[0];
+          if (t) {
+            cycleSells.push({
+              ticker: t.ticker,
+              shares: t.shares,
+              price: t.exitPrice,
+              pnlPct: t.pnlPct,
+              reason: t.reason
+            });
+          }
+        }
       }
     }
     snap = computeSnapshot(state, barMap);
@@ -549,7 +563,19 @@ async function main() {
       if (unmetSignals > 0) {
         const zombies = snap.openPositions.filter(p => p.isZombie).sort((a, b) => a.pnlPct - b.pnlPct);
         for (let k = 0; k < Math.min(unmetSignals, zombies.length); k++) {
-          if (executePaperSell(state, zombies[k].ticker, zombies[k].close, `ROTATE_ZOMBIE (${zombies[k].holdDays}d)`, date)) sold++;
+          if (executePaperSell(state, zombies[k].ticker, zombies[k].close, `ROTATE_ZOMBIE (${zombies[k].holdDays}d)`, date)) {
+            sold++;
+            const t = state.trades[0];
+            if (t) {
+              cycleSells.push({
+                ticker: t.ticker,
+                shares: t.shares,
+                price: t.exitPrice,
+                pnlPct: t.pnlPct,
+                reason: t.reason
+              });
+            }
+          }
         }
         if (zombies.length > 0) snap = computeSnapshot(state, barMap);
       }
@@ -561,7 +587,18 @@ async function main() {
       for (const sig of snap.buySignals) {
         if (state.positions.length >= state.maxSlots) break;
         const note = `Cloud V12 (vol=${snap.qqq.volScale.toFixed(2)}x, dd=${snap.account.ddScale.toFixed(2)}x)`;
-        if (executePaperBuy(state, sig.ticker, sig.close, sig.suggestedShares, sig.initStop, sig.date, note, snap.account.totalEquity, maxSlotPct)) bought++;
+        if (executePaperBuy(state, sig.ticker, sig.close, sig.suggestedShares, sig.initStop, sig.date, note, snap.account.totalEquity, maxSlotPct)) {
+          bought++;
+          const p = state.positions[state.positions.length - 1];
+          if (p) {
+            cycleBuys.push({
+              ticker: p.ticker,
+              shares: p.shares,
+              price: p.entryPrice,
+              initialStop: p.initialStop
+            });
+          }
+        }
       }
     } else if (!haltNewBuys && snap.buySignals.length > 0) {
       addLog(state, `AUTO paused: QQQ < MA200 (${snap.buySignals.length} signal(s) skipped)`);
@@ -590,6 +627,7 @@ async function main() {
   const finalSnap = computeSnapshot(state, barMap);
   upsertEquityPoint(state, finalSnap);
   finalSnap.riskWall = riskCheck;
+  finalSnap.lastCycleTrades = { date, buys: cycleBuys, sells: cycleSells };
   finalSnap.health = evaluateHealthCheck({
     trades: state.trades,
     curDD: finalSnap.account.curDD,

@@ -1,0 +1,25 @@
+name: Morning Feishu Brief (08:00 CST)
+
+on:
+  schedule:
+    # Daily 00:00 UTC = 08:00 CST
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+jobs:
+  morning-brief:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Send Feishu morning account summary
+        env:
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_WEBHOOK_SECRET: ${{ secrets.FEISHU_WEBHOOK_SECRET }}
+        run: node notify_feishu.mjs --mode=morning

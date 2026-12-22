@@ -36,8 +36,8 @@ jobs:
             git push
           fi
 
-      - name: Send Feishu daily brief
+      - name: Send Feishu trade alert (only on trades or Risk Wall block)
         env:
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
           FEISHU_WEBHOOK_SECRET: ${{ secrets.FEISHU_WEBHOOK_SECRET }}
-        run: node notify_feishu.mjs
+        run: node notify_feishu.mjs --mode=trade
