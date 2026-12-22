@@ -37,3 +37,10 @@ node server.mjs                # 启动本地交互控制台 (http://127.0.0.1:3
 - **幂等防重入**：同一交易日（`lastRunDate` 相同）重复触发 GitHub Actions 只刷新快照，不会重复买卖或重复计息。
 - **紧急停机 (`KILL` 文件)**：在 GitHub 仓库根目录新建一个名为 **`KILL`** 的空文件，系统会立即停止一切新开仓和换股（仍保留 `2×ATR` 与 `MA50` 防守卖出）。
 - **5 级上线阶梯**：回测通过 → 云端模拟盘 30 天 / 20 笔 → 策略体检达标（胜率 / 盈亏比 / 回撤倍数）→ 真钱 10% 试水 → 满仓运行。
+
+## 飞书每日日报推送（可选）
+1. 在飞书群聊中 **设置 → 群机器人 → 添加机器人 → 自定义机器人**，复制生成的 **Webhook 地址**（如开启签名校验，同时复制 **密钥**）。
+2. 打开 GitHub 仓库的 **Settings → Secrets and variables → Actions → New repository secret**：
+   - 必填：`FEISHU_WEBHOOK_URL` = 你的飞书机器人 Webhook 地址
+   - 可选：`FEISHU_WEBHOOK_SECRET` = 签名校验密钥（未开启签名可不填）
+3. 以后每次 GitHub Actions 自动运行完毕后，都会向飞书群推送一张互动日报卡片（包含账户概览、QQQ/Vol20/GLD 状态、持仓与今日信号，以及一键打开看板按钮）。本地可用 `node notify_feishu.mjs --dry-run` 预览卡片 JSON。

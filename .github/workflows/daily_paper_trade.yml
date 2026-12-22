@@ -35,3 +35,9 @@ jobs:
             git commit -m "chore: daily paper trade update ($(date -u +'%Y-%m-%d'))"
             git push
           fi
+
+      - name: Send Feishu daily brief
+        env:
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_WEBHOOK_SECRET: ${{ secrets.FEISHU_WEBHOOK_SECRET }}
+        run: node notify_feishu.mjs
