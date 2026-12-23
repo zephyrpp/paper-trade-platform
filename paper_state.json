@@ -5,7 +5,7 @@
   "riskPerTradePct": 1.5,
   "idleCashTicker": "BIL",
   "enforceSpyBull": true,
-  "lastRunDate": "2026-12-22",
+  "lastRunDate": "2026-12-23",
   "positions": [],
   "trades": [],
   "equityHistory": [
@@ -26,9 +26,27 @@
       "equity": 100032.77,
       "cash": 100032.77,
       "invested": 0
+    },
+    {
+      "date": "2026-12-23",
+      "equity": 100032.77,
+      "cash": 100032.77,
+      "invested": 0
     }
   ],
   "logs": [
+    {
+      "time": "2026-12-23T22:05:45.767Z",
+      "msg": "[Cloud Auto] Completed 2026-12-23: 0 sells, 0 buys."
+    },
+    {
+      "time": "2026-12-23T22:05:45.767Z",
+      "msg": "AUTO paused: QQQ < MA200 (2 signal(s) skipped)"
+    },
+    {
+      "time": "2026-12-23T22:05:45.763Z",
+      "msg": "[Cloud 2026-12-23] Synced market data: 53 ok, 0 failed."
+    },
     {
       "time": "2026-12-22T22:04:45.595Z",
       "msg": "[Cloud Auto] Completed 2026-12-22: 0 sells, 0 buys."
