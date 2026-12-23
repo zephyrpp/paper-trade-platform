@@ -1,0 +1,15 @@
+{
+  "name": "core49-futu-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local Futu OpenD US paper-trading bridge for Core-49 V12",
+  "scripts": {
+    "check": "node check_connection.mjs",
+    "dry-run": "node run_futu_v12.mjs --dry-run",
+    "trade": "node run_futu_v12.mjs --execute"
+  },
+  "dependencies": {
+    "futu-api": "^1.0.0"
+  }
+}

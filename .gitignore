@@ -1,3 +1,6 @@
 node_modules/
 .DS_Store
 *.log
+futu_bridge/node_modules/
+futu_bridge/.env
+futu_bridge/futu_meta.json
