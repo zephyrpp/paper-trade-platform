@@ -1,12 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const WebSocket = require('ws');
-const ByteBuffer = require('bytebuffer');
 const { Proto } = require('futu-api');
 const protoIdPath = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -20,7 +19,6 @@ const protoIdPath = path.join(
 const PROTO_ID = JSON.parse(fs.readFileSync(protoIdPath, 'utf8'));
 
 const { Trd_Common } = Proto;
-const HEAD_SIGN = 'ft-v1.0\0';
 const HEAD_LENGTH = 44;
 
 function toNum(v, fallback = 0) {
@@ -60,9 +58,7 @@ export function resolveTrdEnv(env = process.env) {
 export class FutuPaperClient {
   constructor(opts = {}) {
     this.host = opts.host || process.env.FUTU_HOST || '127.0.0.1';
-    this.port = Number(opts.port || process.env.FUTU_PORT || 33333);
-    this.isSSL = Boolean(opts.isSSL ?? (process.env.FUTU_ENABLE_SSL === 'true'));
-    this.wsKey = opts.wsKey ?? (process.env.FUTU_WS_KEY || '');
+    this.port = Number(opts.port || process.env.FUTU_PORT || 11111);
     this.reqTimeout = Number(opts.reqTimeout || 10000);
     this.userID = opts.userID || (process.env.FUTU_USER_ID ? Number(process.env.FUTU_USER_ID) : 0);
     this.pwdMd5 = opts.pwdMd5 || process.env.FUTU_PWD_MD5 || '';
@@ -74,81 +70,96 @@ export class FutuPaperClient {
       throw new Error('安全锁拦截：必须设置 FUTU_ALLOW_REAL=YES_I_CONFIRM 才能初始化实盘客户端。');
     }
 
-    this.ws = null;
+    this.socket = null;
+    this.rxBuf = Buffer.alloc(0);
     this.connID = null;
-    this.reqSeq = 1;
-    this.serialNo = 1;
+    this.serialNo = 0;
     this.pending = new Map();
   }
 
-  _pack(cmd, reqId, payload) {
-    const buf = new ByteBuffer();
-    buf.writeUTF8String(HEAD_SIGN);
-    buf.writeUint32(cmd);
-    buf.writeUint64(reqId);
-    buf.append(payload);
-    buf.flip();
-    return buf.toArrayBuffer();
+  _pack(protoId, serialNo, bodyUint8) {
+    const bodyBuf = Buffer.from(bodyUint8);
+    const header = Buffer.alloc(HEAD_LENGTH);
+    header.write('FT', 0, 'ascii');       // [0..1]  arrHeaderFlag
+    header.writeUInt32LE(protoId, 2);     // [2..5]  nProtoID
+    header.writeUInt8(0, 6);              // [6]     nProtoFmtType (0 = Protobuf)
+    header.writeUInt8(0, 7);              // [7]     nProtoVer
+    header.writeUInt32LE(serialNo, 8);    // [8..11] nSerialNo
+    header.writeUInt32LE(bodyBuf.length, 12); // [12..15] nBodyLen
+    const sha1 = crypto.createHash('sha1').update(bodyBuf).digest();
+    sha1.copy(header, 16);                // [16..35] arrBodySHA1 (20 bytes)
+    // [36..43] arrReserved (8 zero bytes)
+    return Buffer.concat([header, bodyBuf]);
   }
 
-  _unpack(data) {
-    const buf = new ByteBuffer(data.byteLength, false);
-    buf.append(data);
-    buf.flip();
-    const sign = buf.readUTF8String(8);
-    const cmd = buf.readUint32();
-    const reqId = buf.readUint64().toNumber();
-    const error = buf.readInt32();
-    const errMsg = buf.readUTF8String(20).replace(/\0/g, '');
-    const body = data.byteLength > HEAD_LENGTH ? buf.readBytes(data.byteLength - HEAD_LENGTH).toArrayBuffer() : null;
-    return { sign, cmd, reqId, error, errMsg, data: body };
+  _onData(chunk) {
+    this.rxBuf = Buffer.concat([this.rxBuf, chunk]);
+    while (this.rxBuf.length >= HEAD_LENGTH) {
+      const flag = this.rxBuf.subarray(0, 2).toString('ascii');
+      if (flag !== 'FT') {
+        this._rejectAll(new Error(`FutuOpenD TCP 协议头标识无效: "${flag}"`));
+        this.close();
+        return;
+      }
+      const protoId = this.rxBuf.readUInt32LE(2);
+      const protoFmtType = this.rxBuf.readUInt8(6);
+      const serialNo = this.rxBuf.readUInt32LE(8);
+      const bodyLen = this.rxBuf.readUInt32LE(12);
+      const frameLen = HEAD_LENGTH + bodyLen;
+      if (this.rxBuf.length < frameLen) return; // Wait for full packet
+
+      const body = this.rxBuf.subarray(HEAD_LENGTH, frameLen);
+      this.rxBuf = this.rxBuf.subarray(frameLen);
+
+      const handler = this.pending.get(serialNo);
+      if (!handler) continue;
+      this.pending.delete(serialNo);
+      clearTimeout(handler.timer);
+
+      if (protoFmtType !== 0) {
+        handler.reject(new Error(`不支持的响应格式类型 nProtoFmtType=${protoFmtType} (protoId=${protoId})`));
+        continue;
+      }
+      handler.resolve(Buffer.from(body));
+    }
   }
 
-  _onMessage(raw) {
-    if (!raw || !(raw instanceof Buffer)) return;
-    const pkt = this._unpack(raw);
-    const handler = this.pending.get(pkt.reqId);
-    if (!handler) return;
-    this.pending.delete(pkt.reqId);
-    clearTimeout(handler.timer);
-    if (pkt.error !== 0) {
-      handler.reject(new Error(`FutuOpenD 协议错误 (${pkt.error}): ${pkt.errMsg}`));
-      return;
+  _rejectAll(err) {
+    for (const [, h] of this.pending.entries()) {
+      clearTimeout(h.timer);
+      h.reject(err);
     }
-    if (!pkt.sign.includes(HEAD_SIGN)) {
-      handler.reject(new Error('FutuOpenD 响应头标识无效'));
-      return;
-    }
-    handler.resolve(pkt.data);
+    this.pending.clear();
   }
 
   async _request(name, c2s) {
     const proto = Proto[name];
-    const cmd = PROTO_ID[name];
-    if (!proto || !cmd) {
+    const protoId = PROTO_ID[name];
+    if (!proto || !protoId) {
       throw new Error(`未知协议: ${name}`);
     }
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      throw new Error('WebSocket 尚未连接到 FutuOpenD');
+    if (!this.socket || this.socket.destroyed) {
+      throw new Error('TCP 尚未连接到 FutuOpenD');
     }
     if (proto.C2S && c2s) {
       const errMsg = proto.C2S.verify(c2s);
       if (errMsg) throw new Error(`协议 ${name} 参数校验失败: ${errMsg}`);
     }
     const payload = proto.Request.encode({ c2s: c2s || {} }).finish();
-    const reqId = ++this.reqSeq;
+    const serialNo = ++this.serialNo;
+    const frame = this._pack(protoId, serialNo, payload);
 
     const responseBuf = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending.delete(reqId);
+        this.pending.delete(serialNo);
         reject(new Error(`请求 ${name} 超时 (${this.reqTimeout}ms)`));
       }, this.reqTimeout);
 
-      this.pending.set(reqId, { resolve, reject, timer });
-      this.ws.send(this._pack(cmd, reqId, payload), err => {
+      this.pending.set(serialNo, { resolve, reject, timer });
+      this.socket.write(frame, err => {
         if (err) {
           clearTimeout(timer);
-          this.pending.delete(reqId);
+          this.pending.delete(serialNo);
           reject(err);
         }
       });
@@ -162,21 +173,21 @@ export class FutuPaperClient {
   }
 
   async connect() {
-    const url = `${this.isSSL ? 'wss' : 'ws'}://${this.host}:${this.port}`;
     await new Promise((resolve, reject) => {
       let settled = false;
-      const ws = new WebSocket(url);
-      this.ws = ws;
+      const socket = net.createConnection({ host: this.host, port: this.port });
+      this.socket = socket;
+      this.rxBuf = Buffer.alloc(0);
 
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          try { ws.terminate(); } catch { /* ignore */ }
-          reject(Object.assign(new Error(`连接 ${url} 超时`), { code: 'ETIMEDOUT' }));
+          socket.destroy();
+          reject(Object.assign(new Error(`连接 ${this.host}:${this.port} 超时`), { code: 'ETIMEDOUT' }));
         }
       }, this.reqTimeout);
 
-      ws.once('open', () => {
+      socket.once('connect', () => {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
@@ -184,7 +195,7 @@ export class FutuPaperClient {
         }
       });
 
-      ws.once('error', err => {
+      socket.once('error', err => {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
@@ -192,32 +203,29 @@ export class FutuPaperClient {
         }
       });
 
-      ws.on('message', data => this._onMessage(data));
-      ws.on('close', () => {
-        for (const [, h] of this.pending.entries()) {
-          clearTimeout(h.timer);
-          h.reject(new Error('与 FutuOpenD 的连接已断开'));
-        }
-        this.pending.clear();
+      socket.on('data', chunk => this._onData(chunk));
+      socket.on('close', () => {
+        this._rejectAll(new Error('与 FutuOpenD 的 TCP 连接已断开'));
       });
     });
 
-    const initReq = {
+    const initRes = await this._request('InitConnect', {
       clientVer: 100,
-      clientID: 'core49-futu-bridge'
-    };
-    if (this.wsKey) {
-      const isMd5 = /^[a-f0-9]{32}$/i.test(this.wsKey);
-      initReq.websocketKey = isMd5
-        ? this.wsKey
-        : crypto.createHash('md5').update(this.wsKey).digest('hex');
+      clientID: 'core49-futu-bridge',
+      recvNotify: false,
+      packetEncAlgo: -1,
+      pushProtoFmt: 0,
+      programmingLanguage: 'JavaScript'
+    });
+
+    if (initRes.connID !== undefined && initRes.connID !== null) {
+      this.connID = initRes.connID;
+    }
+    if (!this.userID && initRes.loginUserID) {
+      this.userID = initRes.loginUserID;
     }
 
-    const initRes = await this._request('InitWebSocket', initReq);
-    if (initRes.connID) this.connID = initRes.connID;
-
     const state = await this._request('GetGlobalState', { userID: this.userID || 0 });
-    if (state.connID) this.connID = state.connID;
 
     if (this.trdEnv === Trd_Common.TrdEnv.TrdEnv_Real) {
       if (!this.pwdMd5) {
@@ -227,17 +235,18 @@ export class FutuPaperClient {
     }
 
     return {
-      url,
+      url: `tcp://${this.host}:${this.port}`,
       connID: toStrId(this.connID),
+      loginUserID: toStrId(this.userID),
       trdLogined: Boolean(state.trdLogined),
       qotLogined: Boolean(state.qotLogined)
     };
   }
 
   close() {
-    if (this.ws) {
-      try { this.ws.close(); } catch { /* ignore */ }
-      this.ws = null;
+    if (this.socket) {
+      try { this.socket.end(); this.socket.destroy(); } catch { /* ignore */ }
+      this.socket = null;
     }
   }
 

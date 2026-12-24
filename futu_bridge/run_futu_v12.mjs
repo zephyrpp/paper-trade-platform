@@ -61,7 +61,8 @@ async function fetchYahooBars(ticker) {
   const period1 = period2 - 420 * 86400;
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?period1=${period1}&period2=${period2}&interval=1d&events=div,splits`;
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+    signal: AbortSignal.timeout(8000)
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const json = await res.json();
@@ -92,19 +93,45 @@ async function loadAllBars() {
   const allTickers = ['SPY', 'QQQ', 'BIL', 'GLD', ...TICKERS_49];
   const barMap = new Map();
   let ok = 0, fail = 0;
-  for (const t of allTickers) {
-    try {
-      const bars = OFFLINE ? loadCSV(t) : await fetchYahooBars(t);
-      if (bars && bars.length > 0) {
-        barMap.set(t, bars);
-        ok++;
-      } else {
+  if (OFFLINE) {
+    for (const t of allTickers) {
+      try {
+        const bars = loadCSV(t);
+        if (bars && bars.length > 0) {
+          barMap.set(t, bars);
+          ok++;
+        } else {
+          fail++;
+        }
+      } catch (e) {
         fail++;
+        console.error(`WARN: failed ${t}: ${e.message}`);
       }
-      if (!OFFLINE) await new Promise(r => setTimeout(r, 80));
-    } catch (e) {
-      fail++;
-      console.error(`WARN: failed ${t}: ${e.message}`);
+    }
+    return { barMap, ok, fail };
+  }
+
+  const batchSize = 8;
+  for (let i = 0; i < allTickers.length; i += batchSize) {
+    const chunk = allTickers.slice(i, i + batchSize);
+    await Promise.all(
+      chunk.map(async t => {
+        try {
+          const bars = await fetchYahooBars(t);
+          if (bars && bars.length > 0) {
+            barMap.set(t, bars);
+            ok++;
+          } else {
+            fail++;
+          }
+        } catch (e) {
+          fail++;
+          console.error(`WARN: failed ${t}: ${e.message}`);
+        }
+      })
+    );
+    if (i + batchSize < allTickers.length) {
+      await new Promise(r => setTimeout(r, 150));
     }
   }
   return { barMap, ok, fail };

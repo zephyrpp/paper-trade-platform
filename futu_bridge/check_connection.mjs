@@ -6,9 +6,9 @@ loadEnvFile();
 async function main() {
   const client = new FutuPaperClient();
   try {
-    console.log(`正在连接 Futu OpenD (${client.isSSL ? 'wss' : 'ws'}://${client.host}:${client.port}) ...`);
+    console.log(`正在连接 Futu OpenD (tcp://${client.host}:${client.port}) ...`);
     const info = await client.connect();
-    console.log(`连接成功 | connID=${info.connID} | trdLogined=${info.trdLogined} | qotLogined=${info.qotLogined}`);
+    console.log(`连接成功 | connID=${info.connID} | loginUserID=${info.loginUserID} | trdLogined=${info.trdLogined} | qotLogined=${info.qotLogined}`);
 
     const acc = await client.getUsAccount();
     console.log(`美股账户 | 环境=${acc.trdEnvLabel} | accID=${acc.accIdStr}`);
@@ -34,8 +34,8 @@ async function main() {
     if (err?.code === 'ECONNREFUSED' || err?.code === 'EACCES' || err?.code === 'ETIMEDOUT' || /ECONNREFUSED|EACCES/i.test(String(err))) {
       console.error('\n排查建议：');
       console.error('  1. 请确认已启动并登录 Windows 版 Futu OpenD 客户端。');
-      console.error(`  2. 请在 OpenD 设置中确认已开启 WebSocket 端口（当前配置: ${client.host}:${client.port}）。`);
-      console.error('  3. 如 OpenD 设置了 WebSocket 密钥，请将其填入 futu_bridge/.env 的 FUTU_WS_KEY。');
+      console.error(`  2. 请确认 OpenD 的 API 端口为 ${client.host}:${client.port}（默认 11111）。`);
+      console.error('  3. 如修改了 API 端口，请同步更新 futu_bridge/.env 的 FUTU_PORT。');
       console.error('  4. 详细安装配置步骤见 futu_bridge/SETUP_OPEND.md。');
     }
     process.exitCode = 1;

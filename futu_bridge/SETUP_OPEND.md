@@ -1,6 +1,6 @@
 # 富途 OpenD 模拟盘接入指南（Windows）
 
-本目录通过本地 **Futu OpenD** 的 WebSocket 接口对接富途**美股模拟盘**，信号计算仍复用免费的 Yahoo Finance 日线（无需额外购买富途美股行情权限）。
+本目录通过本地 **Futu OpenD** 的原生 **TCP API 端口（默认 `127.0.0.1:11111`）** 对接富途**美股模拟盘**——OpenD 登录后即可直接连接，无需额外配置 WebSocket 端口。信号计算仍复用免费的 Yahoo Finance 日线（无需额外购买富途美股行情权限）。
 
 > **安全机制**：默认强制锁定为 `SIMULATE`（模拟盘），除非同时设置 `FUTU_TRD_ENV=REAL` 和 `FUTU_ALLOW_REAL=YES_I_CONFIRM`，否则代码会直接拦截任何实盘请求。
 
@@ -9,30 +9,17 @@
 ## 第 1 步：下载并登录 Futu OpenD
 
 1. 前往官方下载页获取 Windows 版 **Futu OpenD（推荐 GUI 可视化版）**：
-   https://openapi.futunn.com/futu-api-doc/quick/opend-base.html
-2. 解压并运行 `FutuOpenD.exe`。
-3. 使用你的富途牛牛账号登录（首次登录会要求手机验证码/设备校验）。
+   https://www.futunn.com/download/OpenAPI
+   （海外 moomoo 账号用：https://www.moomoo.com/download/OpenAPI）
+2. 解压并运行 `Futu_OpenD.exe` / `FutuOpenD.exe`。
+3. 使用你的富途牛牛账号登录并完成手机验证码/设备校验。
 
-## 第 2 步：开启 WebSocket 端口
+## 第 2 步：确认美股模拟账户已开通
 
-在 OpenD 界面中打开 **设置（或配置文件 `FutuOpenD.xml`）**，确认以下设置：
-- **监听地址**：`127.0.0.1`
-- **WebSocket 端口**：`33333`（若未开启请勾选/添加 `<websocket_port>33333</websocket_port>`）
-- **WebSocket 密钥**：可选（如果填写了密钥，需同步填入本目录 `.env` 的 `FUTU_WS_KEY`）
+- 在手机或电脑版**富途牛牛 / moomoo App** 中点「交易 → 模拟交易」，确认已开通**美股模拟账户**。
+- OpenD 登录后默认自动监听 `127.0.0.1:11111`，无需修改任何端口设置。
 
-> 提示：同时确保在富途牛牛 / moomoo App 中已经开通了**美股模拟交易账户**。
-
-## 第 3 步：创建 `.env` 配置文件
-
-在本目录下复制 `.env.example` 为 `.env`：
-
-```powershell
-Copy-Item .env.example .env
-```
-
-默认配置已经是 `FUTU_TRD_ENV=SIMULATE` 和 `127.0.0.1:33333`，一般只需按需填入 `FUTU_WS_KEY`（如果 OpenD 设了密钥）。
-
-## 第 4 步：安装依赖并运行 3 条命令
+## 第 3 步：运行 3 条命令
 
 在 `paper_platform\futu_bridge` 目录下打开 PowerShell（若脚本执行策略限制 `npm`，请用 `npm.cmd`）：
 
@@ -46,6 +33,8 @@ npm.cmd run dry-run
 # 3. 确认无误后，正式向富途模拟盘提交限价单（±0.5% 保护性限价）
 npm.cmd run trade
 ```
+
+如需自定义端口或关闭闲置资金自动泊车，可复制 `.env.example` 为 `.env` 后修改。
 
 ## 可选：离线测试（无需启动 OpenD）
 
