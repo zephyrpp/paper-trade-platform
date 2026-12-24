@@ -6,7 +6,9 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
+const Long = require('long');
 const { Proto } = require('futu-api');
+const PARKING_ETFS = new Set(['BIL', 'GLD', 'SHV', 'SGOV']);
 const protoIdPath = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   'node_modules',
@@ -340,7 +342,47 @@ export class FutuPaperClient {
     });
   }
 
-  async placeUsLimitOrder(acc, { ticker, side, qty, price }) {
+  async getOrderList(acc) {
+    const res = await this._request('Trd_GetOrderList', {
+      header: acc.header,
+      refreshCache: true
+    });
+    return (res.orderList || []).map(o => ({
+      orderID: toStrId(o.orderID),
+      rawOrderID: o.orderID,
+      code: String(o.code || ''),
+      ticker: String(o.code || '').replace(/^US\./i, '').toUpperCase(),
+      trdSide: o.trdSide,
+      orderStatus: o.orderStatus,
+      qty: toNum(o.qty),
+      dealtQty: toNum(o.dealtQty),
+      price: toNum(o.price),
+      dealtAvgPrice: toNum(o.dealtAvgPrice)
+    }));
+  }
+
+  async modifyUsOrder(acc, { orderID, op = Trd_Common.ModifyOrderOp.ModifyOrderOp_Normal, qty, price }) {
+    if (this.trdEnv === Trd_Common.TrdEnv.TrdEnv_Simulate && acc.trdEnv !== Trd_Common.TrdEnv.TrdEnv_Simulate) {
+      throw new Error('安全锁拦截：禁止修改非模拟盘账户订单。');
+    }
+    const idVal = typeof orderID === 'object' && orderID !== null && typeof orderID.low === 'number'
+      ? orderID
+      : Long.fromString(String(orderID), true);
+    const req = {
+      packetID: this._nextPacketID(),
+      header: acc.header,
+      orderID: idVal,
+      modifyOrderOp: op
+    };
+    if (op === Trd_Common.ModifyOrderOp.ModifyOrderOp_Normal) {
+      if (qty !== undefined && qty !== null) req.qty = Math.floor(Number(qty));
+      if (price !== undefined && price !== null) req.price = Number(Number(price).toFixed(2));
+    }
+    const res = await this._request('Trd_ModifyOrder', req);
+    return { orderID: toStrId(res.orderID || orderID), op, qty: req.qty, price: req.price };
+  }
+
+  async placeUsLimitOrder(acc, { ticker, side, qty, price, bufferPct }) {
     if (this.trdEnv === Trd_Common.TrdEnv.TrdEnv_Simulate && acc.trdEnv !== Trd_Common.TrdEnv.TrdEnv_Simulate) {
       throw new Error('安全锁拦截：禁止向非模拟盘账户下单。');
     }
@@ -355,8 +397,12 @@ export class FutuPaperClient {
       throw new Error(`无效下单方向: ${side}`);
     }
 
-    // Marketable limit price (+0.5% for BUY, -0.5% for SELL) rounded to 2 decimals
-    const rawLimit = isBuy ? Number(price) * 1.005 : Number(price) * 0.995;
+    const cleanTicker = String(ticker).replace(/^US\./i, '').toUpperCase();
+    // Tighter ±0.1% buffer for low-vol cash parking ETFs; ±0.5% for Core-49 stocks
+    const effectiveBuffer = bufferPct !== undefined
+      ? Number(bufferPct)
+      : PARKING_ETFS.has(cleanTicker) ? 0.001 : 0.005;
+    const rawLimit = isBuy ? Number(price) * (1 + effectiveBuffer) : Number(price) * (1 - effectiveBuffer);
     const limitPrice = Number(rawLimit.toFixed(2));
     if (!Number.isFinite(limitPrice) || limitPrice <= 0) {
       throw new Error(`无效限价: ${price}`);
@@ -367,7 +413,7 @@ export class FutuPaperClient {
       header: acc.header,
       trdSide: isBuy ? Trd_Common.TrdSide.TrdSide_Buy : Trd_Common.TrdSide.TrdSide_Sell,
       orderType: Trd_Common.OrderType.OrderType_Normal,
-      code: String(ticker).replace(/^US\./i, '').toUpperCase(),
+      code: cleanTicker,
       qty: cleanQty,
       price: limitPrice,
       secMarket: Trd_Common.TrdSecMarket.TrdSecMarket_US
@@ -375,7 +421,7 @@ export class FutuPaperClient {
 
     return {
       orderID: toStrId(res.orderID),
-      ticker: String(ticker).replace(/^US\./i, '').toUpperCase(),
+      ticker: cleanTicker,
       side: upperSide,
       qty: cleanQty,
       limitPrice

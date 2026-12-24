@@ -548,7 +548,7 @@ async function main() {
     // Deploy remaining idle cash into active parking ETF
     if (cfg.useCashParking && mkt.parkPrice > 0) {
       const investable = estCash - cfg.cashBuffer;
-      const parkQty = Math.floor(investable / (mkt.parkPrice * 1.005));
+      const parkQty = Math.floor(investable / (mkt.parkPrice * 1.001));
       if (parkQty >= 1 && investable >= Math.max(mkt.parkPrice, 200)) {
         orders.push({
           stage: '5-PARK-IN',
