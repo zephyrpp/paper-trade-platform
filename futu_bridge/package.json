@@ -7,7 +7,9 @@
   "scripts": {
     "check": "node check_connection.mjs",
     "dry-run": "node run_futu_v12.mjs --dry-run",
-    "trade": "node run_futu_v12.mjs --execute"
+    "trade": "node run_futu_v12.mjs --execute",
+    "sync": "node sync_dashboard.mjs",
+    "dashboard": "node dashboard_server.mjs"
   },
   "dependencies": {
     "futu-api": "^1.0.0"
