@@ -1,0 +1,27 @@
+name: Futu Sync Feishu Notify
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/futu_snapshot.json'
+  workflow_dispatch:
+
+jobs:
+  notify-futu-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Send Feishu Futu trade & position update
+        env:
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_WEBHOOK_SECRET: ${{ secrets.FEISHU_WEBHOOK_SECRET }}
+        run: node notify_feishu.mjs --mode=sync --source=futu

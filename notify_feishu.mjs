@@ -5,10 +5,14 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SNAPSHOT_FILE = path.join(__dirname, 'docs', 'snapshot.json');
+const FUTU_SNAPSHOT_FILE = path.join(__dirname, 'docs', 'futu_snapshot.json');
 const DASHBOARD_URL = 'https://zephyrpp.github.io/paper-trade-platform/';
+const FUTU_DASHBOARD_URL = 'https://zephyrpp.github.io/paper-trade-platform/futu.html';
 const DRY_RUN = process.argv.includes('--dry-run');
 const modeArg = process.argv.find(a => a.startsWith('--mode='));
 const MODE = modeArg ? modeArg.split('=')[1].trim().toLowerCase() : 'morning';
+const sourceArg = process.argv.find(a => a.startsWith('--source='));
+const SOURCE = sourceArg ? sourceArg.split('=')[1].trim().toLowerCase() : 'cloud';
 
 function fmt$(v) {
   return '$' + Math.round(Number(v) || 0).toLocaleString('en-US');
@@ -184,19 +188,116 @@ function buildMorningPayload(s, secret) {
   }, secret);
 }
 
+function buildFutuPayload(s, mode, secret) {
+  const f = s.funds || {};
+  const m = s.market || {};
+  const qqq = m.qqq || { close: 0, ma200: 0, bull: false, vol20: 0, volScale: 1 };
+  const gld = m.gld || { close: 0, ma100: 0, bull: false };
+  const br = m.breadth || { aboveMa50: 0, total: 49 };
+  const rw = m.riskWall || { ok: true, code: 'PASS', reason: '' };
+  const date = m.date || new Date().toISOString().slice(0, 10);
+  const orders = Array.isArray(s.orders) ? s.orders : [];
+  const positions = Array.isArray(s.positions) ? s.positions : [];
+
+  const headerColor = !rw.ok
+    ? 'red'
+    : mode === 'sync' && orders.length > 0
+      ? 'blue'
+      : qqq.bull
+        ? 'green'
+        : 'orange';
+
+  const title = mode === 'sync'
+    ? `Core-49 富途模拟盘交易与持仓更新 · ${date}`
+    : `Core-49 富途模拟盘早报 (08:00) · ${date}`;
+
+  const regimeLabel = qqq.bull ? 'BULL · 允许开仓' : 'BEAR · 休眠泊车';
+  const accountMd =
+    `**账户概览（${s.accountLabel || 'SIMULATE'}）**\n` +
+    `• 总资产：**${fmt$(f.totalAssets)}**（累计 **${fmtSignedPct(f.totalReturnPct, 2)}**）\n` +
+    `• 持仓市值：**${fmt$(f.marketVal)}** ｜ 可用现金：**${fmt$(f.cash)}**\n` +
+    `• 当前/最大回撤：**${fmtPct(f.curDD, 2)} / ${fmtPct(f.maxDD, 2)}** ｜ Core-49 槽位：**${f.usedCoreSlots || 0}/${f.maxSlots || 6}**`;
+
+  const posLines = positions.length > 0
+    ? positions.map(p => {
+        const tag = p.isParking ? '泊车' : 'Core-49';
+        const plSign = p.plVal >= 0 ? '+' : '';
+        const extra = p.initialStop ? ` ｜ 止损 $${Number(p.initialStop).toFixed(2)}` : '';
+        return `• **${p.ticker}**（${tag}）${p.qty.toLocaleString('en-US')}股 ｜ 成本 $${Number(p.costPrice).toFixed(2)} / 现价 $${Number(p.price).toFixed(2)} ｜ 浮盈亏 **${plSign}$${Number(p.plVal).toFixed(2)}**${extra}`;
+      }).join('\n')
+    : '• 当前空仓';
+  const posMd = `**当前持仓（${positions.length}）**\n${posLines}`;
+
+  const orderLines = orders.length > 0
+    ? orders.map(o => {
+        const px = o.dealtAvgPrice > 0 ? `成交 $${Number(o.dealtAvgPrice).toFixed(2)}` : `限价 $${Number(o.price).toFixed(2)}`;
+        return `• **${o.side} ${o.ticker}** ${o.qty.toLocaleString('en-US')}股 ｜ ${px} ｜ **${o.statusLabel}**`;
+      }).join('\n')
+    : '• 今日无新增委托或成交';
+  const orderMd = `**当日交易 / 挂单（${orders.length}）**\n${orderLines}`;
+
+  const sigs = Array.isArray(s.buySignals) ? s.buySignals : [];
+  const sigLines = sigs.length > 0
+    ? sigs.map(r => `• **${r.ticker}** $${Number(r.close).toFixed(2)} ｜ RPS60 **${Math.round(r.rps60)}** ｜ 权重 ${fmtPct(r.weight)} ｜ 止损 $${Number(r.initStop).toFixed(2)}`).join('\n')
+    : '• 今日无满足 V5_C1 共振条件的买入信号';
+  const sigNote = sigs.length > 0 && !qqq.bull ? '\n*（当前 QQQ < MA200，已按纪律暂停开仓）*' : '';
+  const marketMd =
+    `**市场与风控**\n` +
+    `• QQQ：**${Number(qqq.close).toFixed(1)}** / MA200 **${Number(qqq.ma200).toFixed(1)}**（**${regimeLabel}**）\n` +
+    `• Vol20：**${fmtPct(qqq.vol20)}**（缩放 **${(qqq.volScale || 1).toFixed(2)}×**）｜ 宽度：**${br.aboveMa50}/${br.total}**\n` +
+    `• GLD：**${Number(gld.close).toFixed(1)}** / MA100 **${Number(gld.ma100).toFixed(1)}** ｜ 泊车：**${m.activeCashTicker || 'BIL'}** ｜ 风控墙：**${rw.ok ? 'PASS' : 'BLOCKED: ' + rw.code}**\n\n` +
+    `**今日 V5_C1 信号**\n${sigLines}${sigNote}`;
+
+  return signPayload({
+    msg_type: 'interactive',
+    card: {
+      config: { wide_screen_mode: true },
+      header: {
+        template: headerColor,
+        title: { tag: 'plain_text', content: title }
+      },
+      elements: [
+        { tag: 'div', text: { tag: 'lark_md', content: accountMd } },
+        { tag: 'hr' },
+        { tag: 'div', text: { tag: 'lark_md', content: posMd } },
+        { tag: 'hr' },
+        { tag: 'div', text: { tag: 'lark_md', content: orderMd } },
+        { tag: 'hr' },
+        { tag: 'div', text: { tag: 'lark_md', content: marketMd } },
+        {
+          tag: 'action',
+          actions: [
+            {
+              tag: 'button',
+              text: { tag: 'plain_text', content: '打开富途模拟盘看板' },
+              type: 'primary',
+              url: FUTU_DASHBOARD_URL
+            }
+          ]
+        }
+      ]
+    }
+  }, secret);
+}
+
 async function main() {
-  if (!fs.existsSync(SNAPSHOT_FILE)) {
-    throw new Error(`Snapshot file not found: ${SNAPSHOT_FILE}`);
+  if (MODE !== 'trade' && MODE !== 'morning' && MODE !== 'sync') {
+    throw new Error(`Invalid --mode=${MODE}. Expected "trade", "morning", or "sync".`);
   }
-  if (MODE !== 'trade' && MODE !== 'morning') {
-    throw new Error(`Invalid --mode=${MODE}. Expected "trade" or "morning".`);
+  if (SOURCE !== 'cloud' && SOURCE !== 'futu') {
+    throw new Error(`Invalid --source=${SOURCE}. Expected "cloud" or "futu".`);
   }
 
-  const snapshot = JSON.parse(fs.readFileSync(SNAPSHOT_FILE, 'utf8'));
+  const snapPath = SOURCE === 'futu' ? FUTU_SNAPSHOT_FILE : SNAPSHOT_FILE;
+  if (!fs.existsSync(snapPath)) {
+    throw new Error(`Snapshot file not found: ${snapPath}`);
+  }
+
+  const snapshot = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
   const webhookUrl = (process.env.FEISHU_WEBHOOK_URL || '').trim();
   const secret = (process.env.FEISHU_WEBHOOK_SECRET || '').trim();
 
-  if (MODE === 'trade') {
+  if (SOURCE === 'cloud' && MODE === 'trade') {
     const lct = snapshot.lastCycleTrades || { buys: [], sells: [] };
     const buys = Array.isArray(lct.buys) ? lct.buys : [];
     const sells = Array.isArray(lct.sells) ? lct.sells : [];
@@ -207,9 +308,11 @@ async function main() {
     }
   }
 
-  const payload = MODE === 'trade'
-    ? buildTradePayload(snapshot, secret)
-    : buildMorningPayload(snapshot, secret);
+  const payload = SOURCE === 'futu'
+    ? buildFutuPayload(snapshot, MODE, secret)
+    : MODE === 'trade'
+      ? buildTradePayload(snapshot, secret)
+      : buildMorningPayload(snapshot, secret);
 
   if (DRY_RUN) {
     console.log(JSON.stringify(payload, null, 2));
@@ -236,7 +339,7 @@ async function main() {
   if (code !== undefined && code !== 0) {
     throw new Error(`Feishu webhook error (code=${code}): ${text}`);
   }
-  console.log(`Feishu ${MODE} notification sent successfully.`);
+  console.log(`Feishu ${SOURCE}/${MODE} notification sent successfully.`);
 }
 
 main().catch(err => {

@@ -18,8 +18,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Send Feishu morning account summary
+      - name: Send Feishu morning Futu account summary
         env:
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
           FEISHU_WEBHOOK_SECRET: ${{ secrets.FEISHU_WEBHOOK_SECRET }}
-        run: node notify_feishu.mjs --mode=morning
+        run: node notify_feishu.mjs --mode=morning --source=futu
