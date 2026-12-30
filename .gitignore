@@ -4,3 +4,4 @@ node_modules/
 futu_bridge/node_modules/
 futu_bridge/.env
 futu_bridge/futu_meta.json
+futu_bridge/auto_daily.log

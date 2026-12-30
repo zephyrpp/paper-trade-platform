@@ -14,6 +14,7 @@ const META_FILE = path.join(__dirname, 'futu_meta.json');
 
 const EXECUTE = process.argv.includes('--execute');
 const OFFLINE = process.argv.includes('--offline');
+const FORCE = process.argv.includes('--force');
 const DRY_RUN = !EXECUTE || process.argv.includes('--dry-run');
 
 const CORE_49 = {
@@ -403,6 +404,11 @@ async function main() {
     if (riskCheck.code === 'DATA_INCOMPLETE' || riskCheck.code === 'STALE_FEED') {
       console.error(`[RISK_WALL BLOCK] ${riskCheck.code}: ${riskCheck.reason}`);
       process.exitCode = 1;
+      return;
+    }
+
+    if (EXECUTE && !FORCE && meta.lastRunDate === date) {
+      console.log(`[Idempotent] 市场日期 ${date} 已执行过交易，跳过重复下单（如需强制重跑请加 --force）。`);
       return;
     }
 
