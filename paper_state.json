@@ -1,11 +1,11 @@
 {
   "initialCash": 100000,
-  "cash": 100131.40259273731,
+  "cash": 100175.23816353416,
   "maxSlots": 6,
   "riskPerTradePct": 1.5,
   "idleCashTicker": "BIL",
   "enforceSpyBull": true,
-  "lastRunDate": "2026-12-30",
+  "lastRunDate": "2026-12-31",
   "positions": [],
   "trades": [],
   "equityHistory": [
@@ -56,9 +56,27 @@
       "equity": 100131.4,
       "cash": 100131.4,
       "invested": 0
+    },
+    {
+      "date": "2026-12-31",
+      "equity": 100175.24,
+      "cash": 100175.24,
+      "invested": 0
     }
   ],
   "logs": [
+    {
+      "time": "2026-12-31T22:00:45.867Z",
+      "msg": "[Cloud Auto] Completed 2026-12-31: 0 sells, 0 buys."
+    },
+    {
+      "time": "2026-12-31T22:00:45.867Z",
+      "msg": "BIL idle cash daily P&L: +$43.84"
+    },
+    {
+      "time": "2026-12-31T22:00:45.864Z",
+      "msg": "[Cloud 2026-12-31] Synced market data: 53 ok, 0 failed."
+    },
     {
       "time": "2026-12-30T22:07:35.396Z",
       "msg": "[Cloud Auto] Completed 2026-12-30: 0 sells, 0 buys."
