@@ -66,6 +66,14 @@
   ],
   "logs": [
     {
+      "time": "2027-01-01T21:59:46.944Z",
+      "msg": "[Idempotent] Date 2026-12-31 already processed; refreshing snapshot only."
+    },
+    {
+      "time": "2027-01-01T21:59:46.944Z",
+      "msg": "[Cloud 2026-12-31] Synced market data: 53 ok, 0 failed."
+    },
+    {
       "time": "2026-12-31T22:00:45.867Z",
       "msg": "[Cloud Auto] Completed 2026-12-31: 0 sells, 0 buys."
     },
